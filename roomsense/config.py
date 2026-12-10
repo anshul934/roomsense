@@ -27,7 +27,7 @@ DEFAULTS = {
         "gate_m": 0.8,                 # how far a person may move between readings
         "merge_m": 0.6,                # two radars closer than this see one person
         "confirm_seconds": 0.5,        # a target must last this long to count
-        "lost_seconds": 1.0,           # forget a person not seen for this long
+        "lost_seconds": 4.0,           # forget a person not seen for this long
         "margin_m": 0.3,               # allow this far outside the room outline
         "max_tracks": 6,
     },
