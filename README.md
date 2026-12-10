@@ -59,6 +59,11 @@ Then open **http://localhost:8080** in a browser. The dashboard carries a
 Wi-Fi side calibrates, then people walk in and the breathing and heart-rate
 panel fills. Press Ctrl+C in the terminal to stop.
 
+The room map mirrors track positions left-to-right by default. Use the
+**Mirroring** toggle to change the displayed orientation; it does not change
+sensor coordinates or OSC/WebSocket data. Track positions are lightly smoothed
+to reduce small jumps.
+
 ## Plug and play
 
 ```
@@ -193,10 +198,11 @@ width and `y` along the depth.
 |---|---|
 | `room.width`, `room.depth` | Size of the room |
 | `radars[].port` | `"auto"`, or a fixed port such as `COM5` |
+| `radars[].protocol` | `"ld2450"` (default), or `"firmware_csv"` for the ESP32 bridge |
 | `radars[].x`, `radars[].y` | Where the radar is mounted |
 | `radars[].facing_deg` | Direction it points, anticlockwise from the x axis. 90 points along the depth, 0 along the width |
 | `radars[].flip_x` | Set `true` if left and right appear swapped |
-| `active_zone` | Optional calibrated rectangle in a referenced radar's local coordinates |
+| `active_zone` | Optional calibrated rectangle in a referenced radar's local coordinates; when enabled, it fills the room map |
 | `calibration.minimum_samples` | Valid radar positions required before solving (default 50) |
 | `calibration.boundary_percentile` | Tail percentage trimmed at each rectangle edge (default 2) |
 | `vitals[]` | Vital-signs radars: `id` and `port`. Leave empty to add them automatically |
@@ -233,6 +239,15 @@ Connect it with a USB-to-serial adapter that supports 256000 baud and gives 5 V.
 | RX | TX |
 
 The radar needs a 5 V supply of more than 200 mA. Its data pins work at 3.3 V.
+
+The ESP32 bridge in the separate `test_esp` PlatformIO project reads the radar
+on UART2 (GPIO 16/17) and sends CSV over its USB serial port at 115200 baud. To use it,
+set that radar's `port` to the ESP32's COM port and add
+`"protocol": "firmware_csv"` to its config entry. Keep the existing radar
+position and orientation settings. This bridge is not auto-detected; configure
+its COM port explicitly. The CSV contains signed X/Y millimetres and speed in
+centimetres per second, which RoomSense converts to metres and metres per
+second.
 
 Setup checks, in this order, with the dashboard open:
 
@@ -272,8 +287,10 @@ The parser reports raw radar X/Y in metres: X is sideways (and can be
 negative), Y is forward from the radar, and the origin is the radar.
 Calibration stores its axis-aligned rectangle in this radar coordinate system.
 During normal operation RoomSense converts tracked positions back to room
-coordinates for the dashboard and clients, then checks the inverse-transformed
-positions against the saved rectangle. Edges are inclusive.
+coordinates for tracking, filters against the saved rectangle, then maps the
+rectangle across the configured room for the dashboard and clients. The
+rectangle's minimum X/Y maps to room coordinate `(0, 0)` and its maximum X/Y
+maps to `(room.width, room.depth)`. Edges are inclusive.
 
 The solver uses the configured percentile (2% by default) at each end of each
 coordinate to reduce sensitivity to isolated extreme samples. This trims the
@@ -307,10 +324,12 @@ entry looks like:
 
 With `active_zone.enabled` false or absent, the existing visitor behavior is
 unchanged. When enabled, RoomSense still tracks targets across the full
-configured room, but only tracks inside the rectangle are published as visitor
-tracks and counted in the room's radar zones. This preserves track slots when
-a person briefly leaves and re-enters. Wi-Fi occupancy is room-wide and has no
-position, so it is not filtered by this rectangle.
+configured room, but only tracks inside the rectangle are published; those
+positions are scaled so the calibrated rectangle fills the entire room map and
+its corners align with the room corners. Room zones and counts use these mapped
+positions. This preserves track slots when a person briefly leaves and
+re-enters. Wi-Fi occupancy is room-wide and has no position, so it is not
+filtered by this rectangle.
 
 ### Vital-signs radar: Seeed MR60BHA2
 

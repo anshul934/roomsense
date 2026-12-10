@@ -37,7 +37,8 @@ DEFAULTS = {
 }
 
 RADAR_DEFAULTS = {"port": "auto", "x": 0.0, "y": 0.0, "facing_deg": 90.0,
-                  "flip_x": False, "max_range": 6.0, "fov_deg": 120.0}
+                  "flip_x": False, "max_range": 6.0, "fov_deg": 120.0,
+                  "protocol": "ld2450"}
 
 
 def _merge(base, extra):
@@ -61,6 +62,10 @@ def load_config(path=None, data=None):
     for index, radar in enumerate(config["radars"]):
         merged = dict(RADAR_DEFAULTS, **radar)
         merged.setdefault("id", f"radar{index + 1}")
+        if merged["protocol"] not in ("ld2450", "firmware_csv"):
+            raise ValueError(
+                f"radar '{merged['id']}' protocol must be 'ld2450' or 'firmware_csv'"
+            )
         radars.append(merged)
     config["radars"] = radars
     _validate_active_zone(config)

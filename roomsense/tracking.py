@@ -1,9 +1,12 @@
 """Sensor quality and tracking: turn raw radar targets into steady people."""
 
 import math
+from copy import copy
 from dataclasses import dataclass, field
 
 from .config import in_rect
+
+POSITION_SMOOTHING = 0.4
 
 
 @dataclass
@@ -84,6 +87,7 @@ def filter_active_tracks(tracks, active_zone, radar=None):
         raise ValueError("enabled active zone is missing one or more bounds")
     if radar is None or radar["id"] != active_zone.get("radar_id"):
         raise ValueError("enabled active zone has no matching radar")
+    edge_tolerance = 1e-9
     kept = []
     for track in tracks:
         try:
@@ -95,10 +99,46 @@ def filter_active_tracks(tracks, active_zone, radar=None):
                 or not math.isfinite(x) or not math.isfinite(y)):
             continue
         radar_x, radar_y = to_radar(radar, x, y)
-        if (active_zone["min_x"] <= radar_x <= active_zone["max_x"]
-                and active_zone["min_y"] <= radar_y <= active_zone["max_y"]):
+        if (active_zone["min_x"] - edge_tolerance <= radar_x
+                <= active_zone["max_x"] + edge_tolerance
+                and active_zone["min_y"] - edge_tolerance <= radar_y
+                <= active_zone["max_y"] + edge_tolerance):
             kept.append(track)
     return kept
+
+
+def map_active_tracks_to_room(tracks, active_zone, radar, room):
+    """Scale active-zone coordinates so its rectangle fills the configured room."""
+    if not active_zone or not active_zone.get("enabled", False):
+        return tracks
+    if radar is None or radar["id"] != active_zone.get("radar_id"):
+        raise ValueError("enabled active zone has no matching radar")
+
+    min_x, max_x = active_zone["min_x"], active_zone["max_x"]
+    min_y, max_y = active_zone["min_y"], active_zone["max_y"]
+    edge_tolerance = 1e-9
+
+    def radar_point(x, y):
+        return to_radar(radar, x, y)
+
+    def map_point(x, y):
+        radar_x, radar_y = radar_point(x, y)
+        normalized_x = min(max((radar_x - min_x) / (max_x - min_x), 0.0), 1.0)
+        normalized_y = min(max((radar_y - min_y) / (max_y - min_y), 0.0), 1.0)
+        return normalized_x * room["width"], normalized_y * room["depth"]
+
+    mapped = []
+    for track in tracks:
+        mapped_track = copy(track)
+        mapped_track.x, mapped_track.y = map_point(track.x, track.y)
+        mapped_track.trail = []
+        for x, y in track.trail:
+            radar_x, radar_y = radar_point(x, y)
+            if (min_x - edge_tolerance <= radar_x <= max_x + edge_tolerance
+                    and min_y - edge_tolerance <= radar_y <= max_y + edge_tolerance):
+                mapped_track.trail.append(map_point(x, y))
+        mapped.append(mapped_track)
+    return mapped
 
 
 @dataclass
@@ -158,8 +198,8 @@ class Tracker:
 
     def _move(self, track, detection, now):
         dt = now - track.last_seen
-        new_x = 0.5 * track.x + 0.5 * detection.x      # light smoothing
-        new_y = 0.5 * track.y + 0.5 * detection.y
+        new_x = track.x + POSITION_SMOOTHING * (detection.x - track.x)
+        new_y = track.y + POSITION_SMOOTHING * (detection.y - track.y)
         if dt > 1e-3:
             track.vx = 0.6 * track.vx + 0.4 * (new_x - track.x) / dt
             track.vy = 0.6 * track.vy + 0.4 * (new_y - track.y) / dt

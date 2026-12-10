@@ -14,15 +14,18 @@ import numpy as np
 
 from roomsense.calibration import (CalibrationError, preview_ascii,
                                   run_calibration, save_active_zone,
-                                  solve_rectangle, validate_result)
+                                  solve_rectangle, validate_result,
+                                  _wait_for_radar_data)
 from roomsense.config import load_config
 from roomsense.fusion import Fusion
 from roomsense.hub import Hub, build_hub
-from roomsense.protocols import (CSI_MAGIC, Ld2450Parser, RadarTarget, encode_csi_packet,
-                                 encode_ld2450, parse_csi_packet)
+from roomsense.protocols import (CSI_MAGIC, RADAR_CSV_BAUD, RADAR_CSV_HEADER,
+                                 Ld2450Parser, RadarCsvParser, RadarTarget,
+                                 encode_csi_packet, encode_ld2450, parse_csi_packet)
+from roomsense.sources import RadarSerialSource
 from roomsense.tracking import (Detection, Tracker, filter_active_tracks,
-                                filter_detections, merge_detections, to_radar,
-                                to_room)
+                                filter_detections, map_active_tracks_to_room,
+                                merge_detections, to_radar, to_room)
 from roomsense.wifi import WifiSensing
 
 RADAR = {"id": "r1", "x": 2.5, "y": 0.0, "facing_deg": 90.0, "flip_x": False,
@@ -70,6 +73,41 @@ class RadarProtocol(unittest.TestCase):
         frames = parser.feed(bytes(bad) + encode_ld2450([(2, 3, 0)]))
         self.assertEqual(len(frames), 1); self.assertAlmostEqual(frames[0][0].x, 2.0)
         self.assertGreaterEqual(parser.frames_bad, 1)
+
+    def test_firmware_csv_units_and_chunking(self):
+        parser = RadarCsvParser()
+        row = "100,1,-782,1713,-16,360,0,0,0,0,0,1,0,800,20,360\r\n"
+        stream = (RADAR_CSV_HEADER + "\n" + row).encode("ascii")
+        self.assertEqual(parser.feed(stream[:37]), [])
+        frames = parser.feed(stream[37:])
+        self.assertEqual(len(frames), 1)
+        self.assertEqual(len(frames[0]), 2)
+        self.assertAlmostEqual(frames[0][0].x, -0.782)
+        self.assertAlmostEqual(frames[0][0].y, 1.713)
+        self.assertAlmostEqual(frames[0][0].speed, -0.16)
+        self.assertAlmostEqual(frames[0][1].y, 0.8)
+        self.assertEqual(parser.frames_ok, 1)
+
+    def test_firmware_csv_skips_bad_rows_and_accepts_empty_frame(self):
+        parser = RadarCsvParser()
+        frames = parser.feed(
+            b"not,a,radar,row\n"
+            b"100,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0\n"
+        )
+        self.assertEqual(frames, [[]])
+        self.assertEqual(parser.frames_bad, 1)
+
+
+class RadarSourceTests(unittest.TestCase):
+    @patch("roomsense.sources.threading.Thread")
+    @patch("serial.Serial")
+    def test_firmware_csv_opens_serial_at_bridge_baud(self, serial_port, thread):
+        source = RadarSerialSource({
+            "id": "radar1", "port": "COM9", "protocol": "firmware_csv",
+        })
+        serial_port.assert_called_once_with("COM9", RADAR_CSV_BAUD, timeout=0.1)
+        self.assertIsInstance(source.parser, RadarCsvParser)
+        source.close()
 
 
 class CsiProtocol(unittest.TestCase):
@@ -152,6 +190,18 @@ class Tracking(unittest.TestCase):
         tracker.update([Detection(2, 2, "r")], 0.0)
         for step in range(1, 20):
             self.assertEqual(tracker.update([], step * 0.1), [])
+
+    def test_small_motion_is_smoothed_gradually(self):
+        tracker = Tracker(self.settings())
+        for step in range(7):
+            tracks = tracker.update([Detection(1.0, 1.0, "r")], step * 0.1)
+        tracks = tracker.update([Detection(1.04, 1.0, "r")], 0.7)
+        first_x = tracks[0].x
+        tracks = tracker.update([Detection(1.04, 1.0, "r")], 0.8)
+        self.assertGreater(first_x, 1.0)
+        self.assertLess(first_x, 1.04)
+        self.assertGreater(tracks[0].x, first_x)
+        self.assertLess(tracks[0].x, 1.04)
 
     def test_two_people_keep_their_slots(self):
         tracker = Tracker(self.settings())
@@ -331,7 +381,15 @@ class ConfigTests(unittest.TestCase):
     def test_defaults_and_validation(self):
         cfg = load_config(data={"radars": [{"port": "COM9"}]})
         self.assertEqual(cfg["radars"][0]["id"], "radar1"); self.assertEqual(cfg["radars"][0]["max_range"], 6.0)
+        self.assertEqual(cfg["radars"][0]["protocol"], "ld2450")
         self.assertEqual(cfg["wifi"]["listen_port"], 5005)
+        self.assertEqual(
+            load_config(data={"radars": [{"port": "COM9", "protocol": "firmware_csv"}]})
+            ["radars"][0]["protocol"],
+            "firmware_csv",
+        )
+        with self.assertRaisesRegex(ValueError, "protocol must be"):
+            load_config(data={"radars": [{"protocol": "unknown"}]})
         with self.assertRaises(ValueError):
             load_config(data={"zones": [{"name": "a", "x": 0, "y": 0, "w": 1}]})
         with self.assertRaises(ValueError):
@@ -345,6 +403,14 @@ class ConfigTests(unittest.TestCase):
 
 
 class CalibrationTests(unittest.TestCase):
+    def test_wait_for_radar_reports_out_of_range_target_coordinates(self):
+        source = SimpleNamespace(
+            parser=SimpleNamespace(frames_ok=1),
+            read=lambda _now: [[RadarTarget(2.587, 7.165, 0.0)]],
+        )
+        with self.assertRaisesRegex(CalibrationError, "7.165"):
+            _wait_for_radar_data(source, dict(RADAR), timeout=0.001)
+
     def test_rectangle_bounds_and_dimensions(self):
         result = solve_rectangle(
             [(1, 1), (1, 4), (5, 1), (5, 4)],
@@ -491,6 +557,24 @@ class ActiveZoneTests(unittest.TestCase):
         self.assertEqual(kept, [points[0], points[2]])
         self.assertIs(filter_active_tracks(points, {"enabled": False}, radar), points)
 
+    def test_active_rectangle_maps_to_room_corners_without_mutating_tracks(self):
+        radar = {"id": "test", "x": 0.0, "y": 0.0, "facing_deg": 90, "flip_x": False}
+        zone = dict(self.ZONE, min_x=-1.0, max_x=1.0)
+        tracks = [
+            SimpleNamespace(x=-1.0, y=1.0, trail=[(-1.0, 1.0), (0.0, 2.0), (1.0, 3.0)]),
+            SimpleNamespace(x=1.0, y=3.0, trail=[(1.0, 3.0)]),
+        ]
+        mapped = map_active_tracks_to_room(tracks, zone, radar,
+                                           {"width": 5.0, "depth": 4.0})
+        self.assertAlmostEqual(mapped[0].x, 0.0)
+        self.assertAlmostEqual(mapped[0].y, 0.0)
+        self.assertAlmostEqual(mapped[1].x, 5.0)
+        self.assertAlmostEqual(mapped[1].y, 4.0)
+        for actual, expected in zip(mapped[0].trail, [(0.0, 0.0), (2.5, 2.0), (5.0, 4.0)]):
+            self.assertAlmostEqual(actual[0], expected[0])
+            self.assertAlmostEqual(actual[1], expected[1])
+        self.assertEqual((tracks[0].x, tracks[0].y), (-1.0, 1.0))
+
     def test_tracking_slot_survives_leaving_and_reentering_zone(self):
         zone = dict(self.ZONE, radar_id="r1", min_x=-1.2, max_x=-0.5)
         cfg = config(active_zone=zone, wifi={"enabled": False})
@@ -511,10 +595,13 @@ class ActiveZoneTests(unittest.TestCase):
         hub = Hub(cfg, [(cfg["radars"][0], source)], None)
         states = [hub.tick(step * 0.1) for step in range(18)]
         self.assertEqual(states[5]["count"], 1)
+        self.assertAlmostEqual(states[5]["tracks"][0]["x"], 0.2 / 0.7 * 5.0, places=3)
+        self.assertAlmostEqual(states[5]["tracks"][0]["y"], 2.0)
         self.assertEqual(states[11]["count"], 0)
         self.assertEqual(states[17]["count"], 1)
         self.assertEqual(states[5]["tracks"][0]["slot"], states[17]["tracks"][0]["slot"])
         self.assertEqual(hub.tracker.tracks[0].slot, states[17]["tracks"][0]["slot"])
+        self.assertAlmostEqual(hub.tracker.tracks[0].x, 1.5, places=1)
 
 
 if __name__ == "__main__":
@@ -670,6 +757,7 @@ class WebFeed(unittest.TestCase):
         try:
             page = urllib.request.urlopen("http://127.0.0.1:8191/").read().decode()
             self.assertIn('var WS_PORT = "8192"', page); self.assertNotIn("__WS_PORT__", page)
+            self.assertIn('aria-pressed="true">Mirroring: on', page)
             with self.assertRaises(urllib.error.HTTPError):
                 urllib.request.urlopen("http://127.0.0.1:8191/../config.json")
             with connect("ws://127.0.0.1:8192") as a, connect("ws://127.0.0.1:8192") as b:

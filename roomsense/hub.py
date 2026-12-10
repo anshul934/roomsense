@@ -8,7 +8,7 @@ from .config import load_config
 from .fusion import Fusion
 from .outputs import OscOutput, status_line
 from .tracking import (Tracker, filter_active_tracks, filter_detections,
-                       merge_detections)
+                       map_active_tracks_to_room, merge_detections)
 from .vitals import VitalsState
 from .wifi import WifiSensing
 
@@ -54,7 +54,11 @@ class Hub:
         active_tracks = filter_active_tracks(
             tracks, self.config["active_zone"], self.active_zone_radar
         )
-        return self.fusion.update(active_tracks, self.wifi.status(now), now, vitals)
+        room_tracks = map_active_tracks_to_room(
+            active_tracks, self.config["active_zone"], self.active_zone_radar,
+            self.config["room"],
+        )
+        return self.fusion.update(room_tracks, self.wifi.status(now), now, vitals)
 
     def close(self):
         for _, source in self.radar_sources + self.vitals_sources:

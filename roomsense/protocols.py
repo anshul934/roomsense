@@ -20,6 +20,13 @@ LD2450_FOOTER = b"\x55\xCC"
 LD2450_FRAME_LEN = 30
 LD2450_BAUD = 256000
 
+RADAR_CSV_HEADER = (
+    "uptime_ms,t1_present,t1_x_mm,t1_y_mm,t1_speed_cm_s,t1_resolution,"
+    "t2_present,t2_x_mm,t2_y_mm,t2_speed_cm_s,t2_resolution,"
+    "t3_present,t3_x_mm,t3_y_mm,t3_speed_cm_s,t3_resolution"
+)
+RADAR_CSV_BAUD = 115200
+
 
 @dataclass
 class RadarTarget:
@@ -81,6 +88,50 @@ class Ld2450Parser:
                                        _decode_sm(y) / 1000.0,
                                        _decode_sm(speed) / 100.0))
         return targets
+
+
+class RadarCsvParser:
+    """Parse CSV rows emitted by the RoomSense ESP32 radar bridge."""
+
+    def __init__(self):
+        self.buffer = bytearray()
+        self.frames_ok = 0
+        self.frames_bad = 0
+
+    def feed(self, data):
+        self.buffer.extend(data)
+        frames = []
+        while True:
+            end = self.buffer.find(b"\n")
+            if end < 0:
+                if len(self.buffer) > 512:
+                    self.buffer.clear()
+                    self.frames_bad += 1
+                break
+            line = bytes(self.buffer[:end]).strip()
+            del self.buffer[:end + 1]
+            if not line:
+                continue
+            if line.decode("ascii", errors="replace") == RADAR_CSV_HEADER:
+                continue
+            try:
+                values = [int(value) for value in line.decode("ascii").split(",")]
+                if len(values) != 16:
+                    raise ValueError("unexpected CSV column count")
+                targets = []
+                for offset in (1, 6, 11):
+                    present, x_mm, y_mm, speed_cm_s, _resolution = values[offset:offset + 5]
+                    if present not in (0, 1):
+                        raise ValueError("invalid target presence flag")
+                    if present:
+                        targets.append(RadarTarget(x_mm / 1000.0, y_mm / 1000.0,
+                                                   speed_cm_s / 100.0))
+            except (UnicodeDecodeError, ValueError):
+                self.frames_bad += 1
+                continue
+            self.frames_ok += 1
+            frames.append(targets)
+        return frames
 
 
 def encode_ld2450(targets):

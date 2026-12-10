@@ -1,24 +1,67 @@
 {
-  "room": { "width": 5.0, "depth": 4.0 },
-
+  "room": {
+    "width": 5.0,
+    "depth": 4.0
+  },
   "radars": [
-    { "id": "radar1", "port": "auto", "x": 2.5, "y": 0.0, "facing_deg": 90,
-      "flip_x": false, "max_range": 6.0 }
+    {
+      "id": "radar1",
+      "port": "COM4",
+      "protocol": "firmware_csv",
+      "x": 2.5,
+      "y": 0.0,
+      "facing_deg": 90,
+      "flip_x": false,
+      "max_range": 6.0
+    }
   ],
-
-  "wifi": { "enabled": true, "listen_port": 5005,
-            "calibration_seconds": 10, "occupied_ratio": 2.5 },
-
+  "wifi": {
+    "enabled": true,
+    "listen_port": 5005,
+    "calibration_seconds": 10,
+    "occupied_ratio": 2.5
+  },
   "zones": [
-    { "name": "left",  "x": 0.0, "y": 0.0, "w": 2.5, "h": 4.0 },
-    { "name": "right", "x": 2.5, "y": 0.0, "w": 2.5, "h": 4.0 }
+    {
+      "name": "left",
+      "x": 0.0,
+      "y": 0.0,
+      "w": 2.5,
+      "h": 4.0
+    },
+    {
+      "name": "right",
+      "x": 2.5,
+      "y": 0.0,
+      "w": 2.5,
+      "h": 4.0
+    }
   ],
-
   "ignore_areas": [],
-
   "vitals": [],
-
-  "osc": { "host": "127.0.0.1", "port": 9000 },
-
-  "web": { "enabled": true, "host": "127.0.0.1", "http_port": 8080, "ws_port": 8765 }
+  "osc": {
+    "host": "127.0.0.1",
+    "port": 9000
+  },
+  "web": {
+    "enabled": true,
+    "host": "127.0.0.1",
+    "http_port": 8080,
+    "ws_port": 8765
+  },
+  "active_zone": {
+    "enabled": true,
+    "radar_id": "radar1",
+    "min_x": -0.64684,
+    "max_x": 0.5866799999999999,
+    "min_y": 0.81348,
+    "max_y": 1.961,
+    "calibration": {
+      "method": "radar-coordinate percentile bounds",
+      "boundary_percentile": 2.0,
+      "sample_count": 509,
+      "rejected_samples": 0,
+      "calibrated_at": "2026-12-09T09:43:38+00:00"
+    }
+  }
 }

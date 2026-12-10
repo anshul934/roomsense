@@ -6,8 +6,8 @@ Every source has read(now), which returns whatever arrived since the last call.
 import socket
 import threading
 
-from .protocols import (LD2450_BAUD, MR60_BAUD, Ld2450Parser, Mr60Parser,
-                        parse_csi_packet)
+from .protocols import (LD2450_BAUD, MR60_BAUD, RADAR_CSV_BAUD, Ld2450Parser,
+                        Mr60Parser, RadarCsvParser, parse_csi_packet)
 
 
 class RadarSerialSource:
@@ -23,8 +23,12 @@ class RadarSerialSource:
     def __init__(self, radar):
         import serial                      # imported here so --simulate needs no pyserial
         self.radar = radar
-        self.parser = self.PARSER()
-        self.port = serial.Serial(radar["port"], self.BAUD, timeout=0.1)
+        if self.PARSER is Ld2450Parser and radar.get("protocol") == "firmware_csv":
+            parser_type, baud = RadarCsvParser, RADAR_CSV_BAUD
+        else:
+            parser_type, baud = self.PARSER, self.BAUD
+        self.parser = parser_type()
+        self.port = serial.Serial(radar["port"], baud, timeout=0.1)
         self.lock = threading.Lock()
         self.pending = []
         self.running = True

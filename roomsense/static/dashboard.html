@@ -21,6 +21,10 @@
   .panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px 16px; }
   .panel h2 { margin:0 0 10px; font-size:12px; font-weight:600; color:var(--dim);
               text-transform:uppercase; letter-spacing:.08em; }
+  .panel h2.map-heading { display:flex; align-items:center; justify-content:space-between; }
+  .control { border:1px solid var(--line); border-radius:6px; padding:5px 9px;
+             background:var(--bg); color:var(--text); font:inherit; font-size:12px; cursor:pointer; }
+  .control[aria-pressed="true"] { border-color:var(--accent); color:var(--accent); }
   .stats { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
   .stat { background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:10px 12px; }
   .stat .label { font-size:12px; color:var(--dim); }
@@ -54,7 +58,9 @@
 <div id="simulated">SIMULATED DATA: invented people, not real sensors</div>
 <main>
   <section class="panel">
-    <h2>Room map</h2>
+    <h2 class="map-heading">Room map
+      <button id="mirrorMovement" class="control" type="button" aria-pressed="true">Mirroring: on</button>
+    </h2>
     <canvas id="map" width="900" height="720"></canvas>
     <p class="note">Dots are people a radar can see. Red marks are radars. Lit areas are occupied zones.</p>
   </section>
@@ -90,9 +96,15 @@
 (function () {
   var WS_PORT = "__WS_PORT__";
   var COLOURS = ["#ffc400", "#4ea8ff", "#3ecf8e", "#ff7ad9", "#ff9f5a", "#c8ccd2"];
-  var hello = null, state = null, firstEvent = true;
+  var hello = null, state = null, firstEvent = true, mirrorMovement = true;
   var $ = function (id) { return document.getElementById(id); };
   var canvas = $("map"), ctx = canvas.getContext("2d");
+  $("mirrorMovement").addEventListener("click", function () {
+    mirrorMovement = !mirrorMovement;
+    $("mirrorMovement").setAttribute("aria-pressed", String(mirrorMovement));
+    $("mirrorMovement").textContent = "Mirroring: " + (mirrorMovement ? "on" : "off");
+    draw();
+  });
 
   function connect() {
     var host = location.hostname || "localhost";
@@ -204,9 +216,12 @@
     state.tracks.forEach(function (track) {
       var colour = COLOURS[track.slot % COLOURS.length];
       ctx.strokeStyle = colour; ctx.lineWidth = 2; ctx.globalAlpha = 0.6; ctx.beginPath();
-      track.trail.forEach(function (point, i) { var p = px(point[0], point[1]); if (i) ctx.lineTo(p[0], p[1]); else ctx.moveTo(p[0], p[1]); });
+      track.trail.forEach(function (point, i) {
+        var p = px(mirrorMovement ? room.width - point[0] : point[0], point[1]);
+        if (i) ctx.lineTo(p[0], p[1]); else ctx.moveTo(p[0], p[1]);
+      });
       ctx.stroke(); ctx.globalAlpha = 1;
-      var c = px(track.x, track.y);
+      var c = px(mirrorMovement ? room.width - track.x : track.x, track.y);
       ctx.fillStyle = colour; ctx.beginPath(); ctx.arc(c[0], c[1], 14, 0, 2 * Math.PI); ctx.fill();
       ctx.fillStyle = "#10141a"; ctx.font = "bold 15px system-ui, sans-serif"; ctx.textAlign = "center";
       ctx.fillText(String(track.slot), c[0], c[1] + 5); ctx.textAlign = "start";

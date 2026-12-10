@@ -13,13 +13,14 @@ const COLOURS = ["#ffc400", "#4ea8ff", "#3ecf8e", "#ff7ad9", "#ff9f5a", "#c8ccd2
 const card = { background: "#181d24", border: "1px solid #2a323d", borderRadius: 10, padding: 14 };
 const label = { fontSize: 12, color: "#8b97a6", textTransform: "uppercase", letterSpacing: "0.08em" };
 
-export function RoomMap({ hello, state, size = 520 }) {
+export function RoomMap({ hello, state, size = 520, mirrorMovement = true }) {
   const { width, depth } = hello.room;
   const pad = 20;
   const scale = Math.min((size - 2 * pad) / width, (size - 2 * pad) / depth);
   const w = width * scale + 2 * pad;
   const h = depth * scale + 2 * pad;
   const px = (x) => pad + x * scale;
+  const trackPx = (x) => px(mirrorMovement ? width - x : x);
   const py = (y) => pad + (depth - y) * scale; // depth runs up the screen
   return (
     <svg viewBox={`0 0 ${w} ${h}`} width="100%" role="img" aria-label="Room map">
@@ -39,10 +40,10 @@ export function RoomMap({ hello, state, size = 520 }) {
         const colour = COLOURS[track.slot % COLOURS.length];
         return (
           <g key={track.slot}>
-            <polyline points={track.trail.map(([x, y]) => `${px(x)},${py(y)}`).join(" ")}
+            <polyline points={track.trail.map(([x, y]) => `${trackPx(x)},${py(y)}`).join(" ")}
                       fill="none" stroke={colour} strokeWidth="2" opacity="0.6" />
-            <circle cx={px(track.x)} cy={py(track.y)} r="13" fill={colour} />
-            <text x={px(track.x)} y={py(track.y) + 5} textAnchor="middle" fontSize="14"
+            <circle cx={trackPx(track.x)} cy={py(track.y)} r="13" fill={colour} />
+            <text x={trackPx(track.x)} y={py(track.y) + 5} textAnchor="middle" fontSize="14"
                   fontWeight="700" fill="#10141a">{track.slot}</text>
           </g>
         );
@@ -52,6 +53,7 @@ export function RoomMap({ hello, state, size = 520 }) {
 }
 
 export function RoomSenseView({ connected, hello, state, events = [] }) {
+  const [mirrorMovement, setMirrorMovement] = React.useState(true);
   if (!hello || !state) {
     return <div style={{ ...card, color: "#8b97a6" }}>{connected ? "Waiting for data" : "Connecting to RoomSense"}</div>;
   }
@@ -62,7 +64,15 @@ export function RoomSenseView({ connected, hello, state, events = [] }) {
           SIMULATED DATA: invented people, not real sensors
         </div>
       )}
-      <div style={card}><RoomMap hello={hello} state={state} /></div>
+      <div style={{ ...card, display: "grid", gap: 10 }}>
+        <button type="button" aria-pressed={mirrorMovement}
+                onClick={() => setMirrorMovement((enabled) => !enabled)}
+                style={{ justifySelf: "end", border: "1px solid #2a323d", borderRadius: 6,
+                         padding: "5px 9px", background: "#0f1216", color: "#e8ecf1", cursor: "pointer" }}>
+          Mirroring: {mirrorMovement ? "on" : "off"}
+        </button>
+        <RoomMap hello={hello} state={state} mirrorMovement={mirrorMovement} />
+      </div>
       <div style={{ ...card, display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 12 }}>
         <div><div style={label}>Status</div>
           <div style={{ fontSize: 22, fontWeight: 600, color: state.occupied ? "#3ecf8e" : "#56606e" }}>

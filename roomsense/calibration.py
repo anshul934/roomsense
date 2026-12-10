@@ -273,17 +273,32 @@ def _usable_target(target, radar):
 def _wait_for_radar_data(source, radar, timeout=10.0):
     deadline = time.monotonic() + timeout
     valid_target_seen = False
+    latest_targets = []
     while not valid_target_seen and time.monotonic() < deadline:
         frames = source.read(time.monotonic())
+        latest_targets = [target for frame in frames for target in frame]
         valid_target_seen = any(
             _usable_target(target, radar)
-            for frame in frames
-            for target in frame
+            for target in latest_targets
         )
         time.sleep(0.02)
     if source.parser.frames_ok < 1:
-        raise CalibrationError("no valid LD2450 frames received; check power, wiring, baud rate, and COM port")
+        raise CalibrationError(
+            "no valid radar frames received; check the configured protocol, "
+            "power, wiring, baud rate, and COM port"
+        )
     if not valid_target_seen:
+        if latest_targets:
+            coordinates = ", ".join(
+                f"({target.x:.3f}, {target.y:.3f})"
+                for target in latest_targets[:3]
+            )
+            raise CalibrationError(
+                f"radar frames arrived, but no targets are within the configured "
+                f"{radar['max_range']:g} m range and field of view; latest radar-local "
+                f"coordinates in metres: {coordinates}. Stand within the configured "
+                "room area and retry."
+            )
         raise CalibrationError("no valid target coordinates received; stand in front of the radar and try again")
 
 
