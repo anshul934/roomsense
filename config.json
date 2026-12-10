@@ -52,16 +52,16 @@
   "active_zone": {
     "enabled": true,
     "radar_id": "radar1",
-    "min_x": -0.64684,
-    "max_x": 0.5866799999999999,
-    "min_y": 0.81348,
-    "max_y": 1.961,
+    "min_x": -1.1379599999999999,
+    "max_x": 0.06831999999999966,
+    "min_y": 0.7762,
+    "max_y": 2.17984,
     "calibration": {
       "method": "radar-coordinate percentile bounds",
       "boundary_percentile": 2.0,
-      "sample_count": 509,
+      "sample_count": 453,
       "rejected_samples": 0,
-      "calibrated_at": "2026-12-09T09:43:38+00:00"
+      "calibrated_at": "2026-12-10T10:38:39+00:00"
     }
   }
 }
