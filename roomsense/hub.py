@@ -74,18 +74,32 @@ def build_hub(config, simulate):
         vitals = [(sensor, SimVitalsSource(world)) for sensor in config["vitals"]]
         return Hub(config, radars, csi, vitals)
 
-    from .sources import CsiUdpSource, RadarSerialSource, VitalsSerialSource
+    from .sources import (CsiUdpSource, RadarSerialSource, RadarTcpSource,
+                          VitalsSerialSource)
     assign_ports(config)
     radars, vitals = [], []
-    for kind, settings, source_class, target in (
-            [("radar", radar, RadarSerialSource, radars) for radar in config["radars"]]
-            + [("vitals", sensor, VitalsSerialSource, vitals) for sensor in config["vitals"]]):
+    for settings in config["radars"]:
+        if settings["transport"] == "tcp":
+            source = RadarTcpSource(settings)
+            radars.append((settings, source))
+            print(f"[{settings['id']}] connecting to TCP radar "
+                  f"{settings['tcp_host']}:{settings['tcp_port']}")
+            continue
         if not settings["port"] or settings["port"] == "auto":
-            print(f"[{settings['id']}] no {kind} sensor found on any serial port; skipping")
+            print(f"[{settings['id']}] no radar found on any serial port; skipping")
             continue
         try:
-            target.append((settings, source_class(settings)))
-            print(f"[{settings['id']}] reading {kind} sensor on {settings['port']}")
+            radars.append((settings, RadarSerialSource(settings)))
+            print(f"[{settings['id']}] reading radar on {settings['port']}")
+        except Exception as error:
+            print(f"[{settings['id']}] could not open {settings['port']}: {error}")
+    for settings in config["vitals"]:
+        if not settings["port"] or settings["port"] == "auto":
+            print(f"[{settings['id']}] no vitals sensor found on any serial port; skipping")
+            continue
+        try:
+            vitals.append((settings, VitalsSerialSource(settings)))
+            print(f"[{settings['id']}] reading vitals sensor on {settings['port']}")
         except Exception as error:
             print(f"[{settings['id']}] could not open {settings['port']}: {error}")
     csi = None
@@ -107,7 +121,10 @@ def assign_ports(config, detect=None):
 
     If a vital-signs radar is plugged in but not listed in the config, it is added.
     """
-    wants_auto = [s for s in config["radars"] + config["vitals"] if s["port"] == "auto"]
+    serial_radars = [radar for radar in config["radars"]
+                     if radar.get("transport", "serial") == "serial"]
+    serial_sensors = serial_radars + config["vitals"]
+    wants_auto = [s for s in serial_sensors if s["port"] == "auto"]
     if not config["auto_detect"] or (not wants_auto and config["vitals"]):
         return
     if detect is None:
@@ -117,7 +134,7 @@ def assign_ports(config, detect=None):
             return
 
         def detect():
-            taken = {s["port"] for s in config["radars"] + config["vitals"]}
+            taken = {s["port"] for s in serial_sensors}
             ports = [device for device, _ in list_serial_ports() if device not in taken]
             return detect_sensors(ports, progress=lambda text: print(f"[auto] {text}"))
     print("[auto] looking for sensors on serial ports (listening only)")
@@ -126,10 +143,10 @@ def assign_ports(config, detect=None):
     except Exception as error:
         print(f"[auto] could not scan serial ports: {error}")
         return
-    fixed = {s["port"] for s in config["radars"] + config["vitals"]}
+    fixed = {s["port"] for s in serial_sensors}
     radar_ports = [p for p in found["ld2450"] if p not in fixed]
     vitals_ports = [p for p in found["mr60bha2"] if p not in fixed]
-    for radar in config["radars"]:
+    for radar in serial_radars:
         if radar["port"] == "auto" and radar_ports:
             radar["port"] = radar_ports.pop(0)
     for sensor in config["vitals"]:

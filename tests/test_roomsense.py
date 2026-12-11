@@ -331,7 +331,21 @@ class ConfigTests(unittest.TestCase):
     def test_defaults_and_validation(self):
         cfg = load_config(data={"radars": [{"port": "COM9"}]})
         self.assertEqual(cfg["radars"][0]["id"], "radar1"); self.assertEqual(cfg["radars"][0]["max_range"], 6.0)
+        self.assertEqual(cfg["radars"][0]["baud"], 256000)
+        self.assertEqual(cfg["radars"][0]["transport"], "serial")
         self.assertEqual(cfg["wifi"]["listen_port"], 5005)
+        bridged = load_config(data={"radars": [{"port": "COM4", "baud": 115200}]})
+        self.assertEqual(bridged["radars"][0]["baud"], 115200)
+        for invalid_baud in (0, -1, 115200.5, True):
+            with self.assertRaises(ValueError):
+                load_config(data={"radars": [{"baud": invalid_baud}]})
+        tcp = load_config(data={"radars": [{"transport": "tcp"}]})["radars"][0]
+        self.assertEqual((tcp["tcp_host"], tcp["tcp_port"]), ("192.168.4.1", 9001))
+        for invalid_tcp in ({"transport": "udp"}, {"transport": "tcp", "tcp_port": 0},
+                            {"transport": "tcp", "tcp_port": 65536},
+                            {"transport": "tcp", "tcp_host": ""}):
+            with self.assertRaises(ValueError):
+                load_config(data={"radars": [invalid_tcp]})
         with self.assertRaises(ValueError):
             load_config(data={"zones": [{"name": "a", "x": 0, "y": 0, "w": 1}]})
         with self.assertRaises(ValueError):
@@ -342,6 +356,7 @@ class ConfigTests(unittest.TestCase):
         import os
         cfg = load_config(os.path.join(os.path.dirname(__file__), "..", "config.json"))
         self.assertEqual(len(cfg["radars"]), 1); self.assertEqual(len(cfg["zones"]), 2)
+        self.assertFalse(cfg["active_zone"]["enabled"])
 
 
 class CalibrationTests(unittest.TestCase):
@@ -460,7 +475,33 @@ class CalibrationTests(unittest.TestCase):
             with open(path, "r", encoding="utf-8") as handle:
                 self.assertEqual(handle.read(), original_text)
             self.assertFalse(os.path.exists(path + ".bak"))
-            self.assertTrue(source.closed)
+
+    def test_tcp_calibration_uses_tcp_source(self):
+        original = {
+            "room": {"width": 5.0, "depth": 4.0},
+            "radars": [{"id": "r1", "transport": "tcp",
+                        "tcp_host": "192.168.4.1", "tcp_port": 9001}],
+            "wifi": {"enabled": False},
+        }
+
+        class ReadySource:
+            parser = SimpleNamespace(frames_ok=1)
+            closed = False
+
+            def read(self, _now):
+                return [[RadarTarget(0.0, 1.0, 0.0)]]
+
+            def close(self):
+                self.closed = True
+
+        source = ReadySource()
+        with patch("roomsense.hub.assign_ports"), \
+                patch("roomsense.sources.RadarTcpSource", return_value=source) as tcp_source, \
+                patch("builtins.input", return_value="n"):
+            run_calibration(load_config(data=original), "unused-config.json")
+        tcp_source.assert_called_once()
+        self.assertEqual(tcp_source.call_args.args[0]["transport"], "tcp")
+        self.assertTrue(source.closed)
 
     def test_invalid_active_zone_config_is_rejected(self):
         with self.assertRaises(ValueError):
@@ -631,10 +672,67 @@ class PlugAndPlay(unittest.TestCase):
         cfg = load_config(data={"radars": [{}], "auto_detect": False})
         assign_ports(cfg, detect=lambda: self.fail("must not scan when auto_detect is false"))
 
+    def test_radar_serial_source_uses_configured_baud(self):
+        from roomsense.sources import RadarSerialSource
+        with patch("serial.Serial") as serial_open, patch("threading.Thread") as thread:
+            source = RadarSerialSource({"id": "radar1", "port": "COM4", "baud": 115200})
+            serial_open.assert_called_once_with("COM4", 115200, timeout=0.1)
+            thread.return_value.start.assert_called_once_with()
+            source.close()
+
+    def test_detect_recognizes_ld2450_at_esp32_bridge_baud(self):
+        from roomsense.sources import detect_sensors
+        with patch("roomsense.sources._sniff", side_effect=[False, True]) as sniff:
+            found = detect_sensors(["COM4"])
+        self.assertEqual(found, {"ld2450": ["COM4"], "mr60bha2": [], "unknown": []})
+        self.assertEqual(sniff.call_args_list[1].args[:2], ("COM4", 115200))
+
+    def test_tcp_radar_source_parses_split_ld2450_frames(self):
+        import socket
+        from roomsense.sources import RadarTcpSource
+
+        server = socket.socket()
+        server.bind(("127.0.0.1", 0))
+        server.listen(1)
+        server.settimeout(2.0)
+        port = server.getsockname()[1]
+        frame = encode_ld2450([(0.3, 2.0, 0.1)])
+        sent = threading.Event()
+
+        def send_frame():
+            try:
+                connection, _address = server.accept()
+                with connection:
+                    connection.sendall(frame[:11])
+                    connection.sendall(frame[11:])
+                    sent.set()
+            except OSError:
+                return
+
+        sender = threading.Thread(target=send_frame, daemon=True)
+        sender.start()
+        source = RadarTcpSource({
+            "id": "radar1", "tcp_host": "127.0.0.1", "tcp_port": port,
+        })
+        try:
+            deadline = time.monotonic() + 2.0
+            frames = []
+            while time.monotonic() < deadline and not frames:
+                frames = source.read(time.monotonic())
+                time.sleep(0.01)
+            self.assertTrue(sent.is_set())
+            self.assertEqual(len(frames), 1)
+            self.assertAlmostEqual(frames[0][0].x, 0.3)
+            self.assertAlmostEqual(frames[0][0].y, 2.0)
+        finally:
+            source.close()
+            server.close()
+            sender.join(timeout=1.0)
+
     @unittest.skipUnless(HAS_PTY, "needs pseudo-terminals")
     def test_detect_real_ports(self):
         from roomsense.sources import VitalsSerialSource, detect_sensors
-        pairs = [os.openpty() for _ in range(3)]
+        pairs = [os.openpty() for _ in range(4)]
         names = [os.ttyname(slave) for _, slave in pairs]
         running = True
 
@@ -648,9 +746,10 @@ class PlugAndPlay(unittest.TestCase):
         threading.Thread(target=feed, args=(pairs[0][0], encode_ld2450([(0.3, 2.0, 0.1)]), 0.1), daemon=True).start()
         threading.Thread(target=feed, args=(pairs[1][0], encode_mr60("presence", True) + encode_mr60("heart", 70.0), 0.3),
                          daemon=True).start()
+        threading.Thread(target=feed, args=(pairs[2][0], encode_ld2450([(0.3, 2.0, 0.1)]), 0.1), daemon=True).start()
         try:
             found = detect_sensors(names)
-            self.assertEqual(found, {"ld2450": [names[0]], "mr60bha2": [names[1]], "unknown": [names[2]]})
+            self.assertEqual(found, {"ld2450": [names[0], names[2]], "mr60bha2": [names[1]], "unknown": [names[3]]})
             source = VitalsSerialSource({"id": "v", "port": names[1]})
             time.sleep(1.0)
             readings = source.read(0)

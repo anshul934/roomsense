@@ -36,8 +36,12 @@ DEFAULTS = {
     "rate_hz": 20,
 }
 
-RADAR_DEFAULTS = {"port": "auto", "x": 0.0, "y": 0.0, "facing_deg": 90.0,
-                  "flip_x": False, "max_range": 6.0, "fov_deg": 120.0}
+RADAR_DEFAULTS = {
+    "transport": "serial", "port": "auto", "baud": 256000,
+    "tcp_host": "192.168.4.1", "tcp_port": 9001,
+    "x": 0.0, "y": 0.0, "facing_deg": 90.0,
+    "flip_x": False, "max_range": 6.0, "fov_deg": 120.0,
+}
 
 
 def _merge(base, extra):
@@ -61,6 +65,16 @@ def load_config(path=None, data=None):
     for index, radar in enumerate(config["radars"]):
         merged = dict(RADAR_DEFAULTS, **radar)
         merged.setdefault("id", f"radar{index + 1}")
+        if merged["transport"] not in ("serial", "tcp"):
+            raise ValueError(f"{merged['id']}.transport must be 'serial' or 'tcp'")
+        if (isinstance(merged["baud"], bool) or not isinstance(merged["baud"], int)
+                or merged["baud"] <= 0):
+            raise ValueError(f"{merged['id']}.baud must be a positive integer")
+        if not isinstance(merged["tcp_host"], str) or not merged["tcp_host"].strip():
+            raise ValueError(f"{merged['id']}.tcp_host must be a non-empty host name or IP address")
+        if (isinstance(merged["tcp_port"], bool) or not isinstance(merged["tcp_port"], int)
+                or not 1 <= merged["tcp_port"] <= 65535):
+            raise ValueError(f"{merged['id']}.tcp_port must be between 1 and 65535")
         radars.append(merged)
     config["radars"] = radars
     _validate_active_zone(config)

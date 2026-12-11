@@ -67,8 +67,9 @@ python -m roomsense
 
 With real sensors, that one command:
 
-1. Listens on every serial port and works out which sensor is on which. It
-   only listens; it never writes to a port.
+1. Connects to configured TCP radars and listens on serial ports for sensors
+   configured with `"port": "auto"`. Serial detection only listens; it never
+   writes to a port.
 2. Assigns the ports to the sensors in `config.json` that say `"port": "auto"`.
 3. Adds a vital-signs radar by itself if one is plugged in.
 4. Listens for ESP32 Wi-Fi nodes on the network.
@@ -192,7 +193,10 @@ width and `y` along the depth.
 | Setting | Meaning |
 |---|---|
 | `room.width`, `room.depth` | Size of the room |
+| `radars[].transport` | `"serial"` (default) or `"tcp"` for a raw TCP radar bridge |
 | `radars[].port` | `"auto"`, or a fixed port such as `COM5` |
+| `radars[].baud` | Serial baud rate (default 256000; set to the bridge's PC-facing baud if using an ESP32) |
+| `radars[].tcp_host`, `radars[].tcp_port` | TCP bridge address and port (defaults `192.168.4.1` and `9001`) |
 | `radars[].x`, `radars[].y` | Where the radar is mounted |
 | `radars[].facing_deg` | Direction it points, anticlockwise from the x axis. 90 points along the depth, 0 along the width |
 | `radars[].flip_x` | Set `true` if left and right appear swapped |
@@ -233,6 +237,19 @@ Connect it with a USB-to-serial adapter that supports 256000 baud and gives 5 V.
 | RX | TX |
 
 The radar needs a 5 V supply of more than 200 mA. Its data pins work at 3.3 V.
+RoomSense can also read the radar through a USB-connected ESP32 serial bridge
+if it presents the LD2450's raw byte stream on a COM port. Configure that COM
+port and its PC-facing baud rate explicitly (for example,
+`"port": "COM4", "baud": 115200`). The ESP32 can receive the radar at 256000
+baud on its UART2 and forward the unchanged bytes to the PC at 115200 baud;
+the RoomSense baud must match the ESP32's `Serial.begin(...)` rate.
+
+Alternatively, the ESP32 can make its own WPA2 Wi-Fi network and serve the
+unchanged LD2450 byte stream over TCP. Join that network from the PC, then set
+the radar's config to `"transport": "tcp"`, `"tcp_host": "192.168.4.1"` and
+`"tcp_port": 9001`. TCP has no baud-rate setting; the radar's UART still uses
+256000 baud. RoomSense reconnects if the bridge becomes temporarily
+unavailable.
 
 Setup checks, in this order, with the dashboard open:
 
@@ -247,10 +264,8 @@ Setup checks, in this order, with the dashboard open:
 ### Calibrate a rectangular active area
 
 Calibration lets the installer walk the rectangular area that should count as
-an active visitor area, rather than entering its four bounds manually. It uses
-the LD2450 serial input already supported by RoomSense. This repository does
-not have a receiver for an ESP32-forwarded TCP stream; the radar must appear
-as a serial/COM port for this workflow.
+an active visitor area, rather than entering its four bounds manually. It
+works with both serial and TCP-connected LD2450 radars.
 
 1. Configure the radar's installed position, orientation and room as described
    above. Calibration discovers the active area, not the radar's mounting
