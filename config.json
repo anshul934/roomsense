@@ -18,5 +18,6 @@
 
   "osc": { "host": "127.0.0.1", "port": 9000 },
 
-  "web": { "enabled": true, "host": "127.0.0.1", "http_port": 8080, "ws_port": 8765 }
+  "web": { "enabled": true, "host": "127.0.0.1", "http_port": 8080, "ws_port": 8765 },
+  "tracking": { "speed_sign": 1 }
 }

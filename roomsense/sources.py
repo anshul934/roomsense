@@ -2,8 +2,11 @@
 
 import socket
 import threading
+import time
 
 from .protocols import Ld2450Parser
+
+FRAME_INTERVAL = 0.1     # the LD2450 sends about 10 frames a second
 
 
 class RadarTcpSource:
@@ -16,6 +19,7 @@ class RadarTcpSource:
         self.pending = []
         self.stop_event = threading.Event()
         self.connection = None
+        self.last_stamp = 0.0
         self.thread = threading.Thread(target=self._run, daemon=True)
         self.thread.start()
 
@@ -42,8 +46,9 @@ class RadarTcpSource:
                         break
                     frames = self.parser.feed(data)
                     if frames:
+                        stamped = self._stamp(frames, time.monotonic())
                         with self.lock:
-                            self.pending.extend(frames)
+                            self.pending.extend(stamped)
             except OSError as error:
                 if not self.stop_event.is_set() and str(error) != last_error:
                     print(f"[{self.radar['id']}] TCP radar connection failed: {error}")
@@ -55,10 +60,27 @@ class RadarTcpSource:
             if not self.stop_event.is_set():
                 self.stop_event.wait(1.0)
 
-    def read(self, now):
+    def _stamp(self, frames, arrival):
+        """The newest frame in a chunk gets the arrival time; earlier ones in the
+        same chunk are spaced one frame interval apart before it."""
+        count, stamped = len(frames), []
+        for index, targets in enumerate(frames):
+            stamp = arrival - (count - 1 - index) * FRAME_INTERVAL
+            stamp = max(stamp, self.last_stamp + 0.001)      # never go backwards
+            self.last_stamp = stamp
+            stamped.append((stamp, targets))
+        return stamped
+
+
+    def read_stamped(self, now):
+        """Every frame since the last call, oldest first, as (time, targets)."""
         with self.lock:
             frames, self.pending = self.pending, []
         return frames
+
+    def read(self, now):
+        """Same frames without the times (kept for calibration and the tests)."""
+        return [targets for _stamp, targets in self.read_stamped(now)]
 
     def close(self):
         self.stop_event.set()
