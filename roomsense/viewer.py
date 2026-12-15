@@ -10,8 +10,8 @@ COLOURS = [(255, 200, 0), (0, 220, 255), (120, 255, 120), (255, 120, 255),
 
 
 class MapViewer:
-    def __init__(self, config, simulated, size=720):
-        self.config, self.simulated = config, simulated
+    def __init__(self, config, size=720):
+        self.config = config
         room = config["room"]
         self.scale = (size - 120) / max(room["width"], room["depth"])
         self.pad = 60
@@ -57,18 +57,12 @@ class MapViewer:
             cv2.circle(canvas, centre, 12, colour, -1, cv2.LINE_AA)
             cv2.putText(canvas, str(track["slot"]), (centre[0] - 5, centre[1] + 5),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 0), 2, cv2.LINE_AA)
-        wifi = state["wifi"]
         base = self.height - 40
         lines = [f"room: {'OCCUPIED' if state['occupied'] else 'empty'}   "
-                 f"people seen by radar: {state['count']}   movement: {state['movement']:.2f}",
-                 f"wifi: {wifi['state']}  level {wifi['level']:.2f}  nodes {wifi['nodes']}"
-                 + ("   (someone present outside radar view)" if state["unseen_presence"] else "")]
+                 f"people: {state['count']}   movement: {state['movement']:.2f}"]
         for i, text in enumerate(lines):
             cv2.putText(canvas, text, (12, base + i * 22), cv2.FONT_HERSHEY_SIMPLEX, 0.5,
                         (230, 230, 230), 1, cv2.LINE_AA)
-        if self.simulated:
-            cv2.putText(canvas, "SIMULATED DATA - not real sensors", (12, 28),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 200, 255), 2, cv2.LINE_AA)
         return canvas
 
     def show(self, state):

@@ -282,15 +282,17 @@ def _wait_for_radar_data(source, radar, timeout=10.0):
         )
         time.sleep(0.02)
     if source.parser.frames_ok < 1:
-        raise CalibrationError("no valid LD2450 frames received; check power, wiring, baud rate, and COM port")
+        raise CalibrationError(
+            "no valid LD2450 frames received; check radar power, UART wiring, "
+            "Wi-Fi connection, and TCP host/port"
+        )
     if not valid_target_seen:
         raise CalibrationError("no valid target coordinates received; stand in front of the radar and try again")
 
 
 def run_calibration(config, config_path, radar_id=None):
-    """Run the radar installer flow; only an explicit confirmation saves."""
-    from .hub import assign_ports
-    from .sources import RadarSerialSource, RadarTcpSource
+    """Run the TCP radar installer flow; only an explicit confirmation saves."""
+    from .sources import RadarTcpSource
 
     radars = config["radars"]
     if not radars:
@@ -305,18 +307,8 @@ def run_calibration(config, config_path, radar_id=None):
             raise CalibrationError(f"no configured radar has id {radar_id!r}")
         radar = matches[0]
 
-    assign_ports(config)
-    if radar["transport"] == "tcp":
-        source = RadarTcpSource(radar)
-        connection = f"{radar['tcp_host']}:{radar['tcp_port']}"
-    else:
-        if not radar["port"] or radar["port"] == "auto":
-            raise CalibrationError(f"no serial port assigned to {radar['id']}; set its port in config.json")
-        try:
-            source = RadarSerialSource(radar)
-        except (ImportError, OSError, ValueError) as error:
-            raise CalibrationError(f"could not open {radar['id']} on {radar['port']}: {error}") from error
-        connection = radar["port"]
+    source = RadarTcpSource(radar)
+    connection = f"{radar['tcp_host']}:{radar['tcp_port']}"
 
     try:
         print(f"Checking LD2450 data on {connection} ...")

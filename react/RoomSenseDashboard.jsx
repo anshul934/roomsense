@@ -57,11 +57,6 @@ export function RoomSenseView({ connected, hello, state, events = [] }) {
   }
   return (
     <div style={{ color: "#e8ecf1", fontFamily: "system-ui, sans-serif", display: "grid", gap: 14 }}>
-      {hello.simulated && (
-        <div style={{ background: "#f5a524", color: "#1a1205", padding: "8px 14px", borderRadius: 8, fontWeight: 600 }}>
-          SIMULATED DATA: invented people, not real sensors
-        </div>
-      )}
       <div style={card}><RoomMap hello={hello} state={state} /></div>
       <div style={{ ...card, display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 12 }}>
         <div><div style={label}>Status</div>
@@ -71,18 +66,6 @@ export function RoomSenseView({ connected, hello, state, events = [] }) {
         <div><div style={label}>Movement</div>
           <div style={{ fontSize: 22, fontWeight: 600 }}>{Math.round(state.movement * 100)}%</div></div>
       </div>
-      {state.vitals.length > 0 && (
-        <div style={card}>
-          <div style={label}>Breathing and heart rate</div>
-          {state.vitals.map((vital) => (
-            <div key={vital.id} style={{ display: "flex", justifyContent: "space-between", padding: "6px 0" }}>
-              <span>{vital.breathing_bpm ?? "-"} breaths/min, {vital.heart_bpm ?? "-"} beats/min</span>
-              <span style={{ color: vital.quality === "ok" ? "#3ecf8e" : "#8b97a6" }}>{vital.quality.replace("_", " ")}</span>
-            </div>
-          ))}
-          <div style={{ fontSize: 12, color: "#8b97a6" }}>One still person, 0.4 to 1.5 m from the sensor. Not a medical device.</div>
-        </div>
-      )}
       <div style={card}>
         <div style={label}>Events</div>
         {events.length === 0 && <div style={{ color: "#8b97a6" }}>Waiting for events.</div>}

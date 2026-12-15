@@ -23,21 +23,20 @@ def state_message(state):
     return message
 
 
-def hello_message(config, simulated):
-    return {"type": "hello", "version": __version__, "simulated": simulated,
-            "room": config["room"], "zones": config["zones"],
+def hello_message(config):
+    return {"type": "hello", "version": __version__, "room": config["room"],
+            "zones": config["zones"],
             "ignore_areas": config["ignore_areas"],
             "radars": [{k: radar[k] for k in ("id", "x", "y", "facing_deg", "fov_deg")}
                        for radar in config["radars"]],
-            "vitals": [sensor["id"] for sensor in config["vitals"]],
             "max_tracks": config["tracking"]["max_tracks"]}
 
 
 class WebOutput:
-    def __init__(self, config, simulated):
+    def __init__(self, config):
         from websockets.sync.server import serve
         web = config["web"]
-        self.hello = json.dumps(hello_message(config, simulated))
+        self.hello = json.dumps(hello_message(config))
         self.clients = set()
         self.lock = threading.Lock()
         self.latest = None

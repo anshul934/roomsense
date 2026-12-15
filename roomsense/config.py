@@ -1,4 +1,4 @@
-"""Loads the room description: size, sensors, zones and tuning values."""
+"""Loads room geometry, TCP radars, zones and tracking settings."""
 
 import copy
 import json
@@ -12,15 +12,6 @@ DEFAULTS = {
         "minimum_samples": 50,
         "boundary_percentile": 2.0,
     },
-    "wifi": {
-        "enabled": True,
-        "listen_port": 5005,
-        "calibration_seconds": 10.0,   # keep the room empty for this long at start
-        "occupied_ratio": 2.5,         # motion this many times above empty = occupied
-        "window_seconds": 1.0,
-    },
-    "vitals": [],                      # breathing / heart-rate radars
-    "auto_detect": True,               # find sensors on serial ports at start
     "zones": [],
     "ignore_areas": [],                # rectangles where radar targets are discarded
     "tracking": {
@@ -37,8 +28,7 @@ DEFAULTS = {
 }
 
 RADAR_DEFAULTS = {
-    "transport": "serial", "port": "auto", "baud": 256000,
-    "tcp_host": "192.168.4.1", "tcp_port": 9001,
+    "transport": "tcp", "tcp_host": "192.168.4.1", "tcp_port": 9001,
     "x": 0.0, "y": 0.0, "facing_deg": 90.0,
     "flip_x": False, "max_range": 6.0, "fov_deg": 120.0,
 }
@@ -61,15 +51,14 @@ def load_config(path=None, data=None):
     if data:
         _merge(config, copy.deepcopy(data))
     _validate_calibration_settings(config["calibration"])
+    if not config["radars"]:
+        raise ValueError("at least one TCP-connected LD2450 radar must be configured")
     radars = []
     for index, radar in enumerate(config["radars"]):
         merged = dict(RADAR_DEFAULTS, **radar)
         merged.setdefault("id", f"radar{index + 1}")
-        if merged["transport"] not in ("serial", "tcp"):
-            raise ValueError(f"{merged['id']}.transport must be 'serial' or 'tcp'")
-        if (isinstance(merged["baud"], bool) or not isinstance(merged["baud"], int)
-                or merged["baud"] <= 0):
-            raise ValueError(f"{merged['id']}.baud must be a positive integer")
+        if merged["transport"] != "tcp":
+            raise ValueError(f"{merged['id']}.transport must be 'tcp'")
         if not isinstance(merged["tcp_host"], str) or not merged["tcp_host"].strip():
             raise ValueError(f"{merged['id']}.tcp_host must be a non-empty host name or IP address")
         if (isinstance(merged["tcp_port"], bool) or not isinstance(merged["tcp_port"], int)
@@ -78,12 +67,6 @@ def load_config(path=None, data=None):
         radars.append(merged)
     config["radars"] = radars
     _validate_active_zone(config)
-    vitals = []
-    for index, sensor in enumerate(config["vitals"]):
-        merged = dict({"port": "auto"}, **sensor)
-        merged.setdefault("id", f"vitals{index + 1}")
-        vitals.append(merged)
-    config["vitals"] = vitals
     for area in config["zones"] + config["ignore_areas"]:
         for key in ("x", "y", "w", "h"):
             if key not in area:

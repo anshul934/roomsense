@@ -7,9 +7,7 @@
 //   state.movement          0 to 1
 //   state.tracks            [{ slot, x, y, nx, ny, speed, confidence, zone }]
 //   state.zones             { zoneName: peopleCount }
-//   state.vitals            [{ id, present, breathing_bpm, heart_bpm, quality }]
 //   events                  the latest zone and room events, newest first
-//   hello.simulated         true when the hub is running on simulated data
 
 import { useEffect, useState } from "react";
 import { connectRoomSense } from "./roomsenseClient.js";

@@ -9,18 +9,12 @@
   ],
   "active_zone": { "enabled": false },
 
-  "wifi": { "enabled": false, "listen_port": 5005,
-            "calibration_seconds": 10, "occupied_ratio": 2.5 },
-  "auto_detect": false,
-
   "zones": [
     { "name": "left",  "x": 0.0, "y": 0.0, "w": 2.5, "h": 4.0 },
     { "name": "right", "x": 2.5, "y": 0.0, "w": 2.5, "h": 4.0 }
   ],
 
   "ignore_areas": [],
-
-  "vitals": [],
 
   "osc": { "host": "127.0.0.1", "port": 9000 },
 

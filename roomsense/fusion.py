@@ -1,16 +1,9 @@
-"""Spatial fusion and room experience: one picture of the room, plus events."""
+"""Radar-derived room occupancy, zones and events."""
 
 from .config import in_rect
 
 
 class Fusion:
-    """Rules, in order:
-    1. Radar gives positions for the people it can see.
-    2. Wi-Fi says whether the room as a whole is disturbed by movement.
-    3. The room is occupied if either says so. If only Wi-Fi does, someone is
-       present outside the radar's view and their position is unknown.
-    """
-
     EMPTY_HOLD = 1.0      # seconds the room must stay clear before "room_empty"
 
     def __init__(self, config):
@@ -25,7 +18,7 @@ class Fusion:
                 return zone["name"]
         return ""
 
-    def update(self, tracks, wifi, now, vitals=()):
+    def update(self, tracks, now):
         events = []
         zones = {zone["name"]: 0 for zone in self.config["zones"]}
         seen = {}
@@ -43,13 +36,14 @@ class Fusion:
                     events.append(("zone_enter", after, slot))
         self.track_zone = seen
 
-        present = bool(tracks) or wifi["occupied"]
+        present = bool(tracks)
         if present:
             self.last_occupied_time = now
             if not self.occupied:
                 self.occupied = True
                 events.append(("room_occupied", "", -1))
-        elif self.occupied and now - (self.last_occupied_time or now) >= self.EMPTY_HOLD:
+        elif (self.occupied and self.last_occupied_time is not None
+              and now - self.last_occupied_time >= self.EMPTY_HOLD):
             self.occupied = False
             events.append(("room_empty", "", -1))
 
@@ -60,12 +54,9 @@ class Fusion:
         return {
             "time": now,
             "occupied": self.occupied,
-            "count": len(tracks),                       # people the radar can see
-            "unseen_presence": wifi["occupied"] and not tracks,
-            "movement": round(max(radar_level, wifi["level"]), 3),
-            "wifi": wifi,
+            "count": len(tracks),
+            "movement": round(radar_level, 3),
             "zones": zones,
-            "vitals": list(vitals),
             "events": events,
             "tracks": [{
                 "slot": t.slot, "x": round(t.x, 3), "y": round(t.y, 3),
