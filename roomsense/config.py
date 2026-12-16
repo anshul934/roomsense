@@ -7,6 +7,7 @@ import math
 DEFAULTS = {
     "room": {"width": 5.0, "depth": 4.0},
     "radars": [],
+    "projection": {"enabled": False},
     "active_zone": {"enabled": False},
     "calibration": {
         "minimum_samples": 50,
@@ -66,6 +67,8 @@ def load_config(path=None, data=None):
             raise ValueError(f"{merged['id']}.tcp_port must be between 1 and 65535")
         radars.append(merged)
     config["radars"] = radars
+    from .projection import validate as validate_projection
+    validate_projection(config["projection"])
     _validate_active_zone(config)
     for area in config["zones"] + config["ignore_areas"]:
         for key in ("x", "y", "w", "h"):

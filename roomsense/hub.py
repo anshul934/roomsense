@@ -64,13 +64,15 @@ def main(argv=None):
     parser.add_argument("--config", default="config.json", help="room description file")
     parser.add_argument("--calibrate", action="store_true",
                         help="calibrate and save a rectangular active visitor area")
+    parser.add_argument("--calibrate-projection", action="store_true",
+                        help="walk the border of the floor projection to map room to projector")
     parser.add_argument("--radar", help="radar id to calibrate when multiple radars are configured")
     parser.add_argument("--view", action="store_true", help="show a top-down map window")
     parser.add_argument("--no-osc", action="store_true", help="do not send OSC")
     parser.add_argument("--no-web", action="store_true",
                         help="do not start the dashboard and WebSocket feed")
     args = parser.parse_args(argv)
-    if args.radar and not args.calibrate:
+    if args.radar and not (args.calibrate or args.calibrate_projection):
         parser.error("--radar can only be used with --calibrate")
     try:
         config = load_config(args.config)
@@ -83,6 +85,14 @@ def main(argv=None):
         from .calibration import CalibrationError, run_calibration
         try:
             run_calibration(config, args.config, args.radar)
+        except CalibrationError as error:
+            sys.exit(f"Calibration failed: {error}")
+        return
+    if args.calibrate_projection:
+        from .calibration import CalibrationError
+        from .projection_calibration import run_projection_calibration
+        try:
+            run_projection_calibration(config, args.config, args.radar)
         except CalibrationError as error:
             sys.exit(f"Calibration failed: {error}")
         return
