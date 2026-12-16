@@ -22,6 +22,15 @@ DEFAULTS = {
         "lost_seconds": 1.0,           # forget a person not seen for this long
         "margin_m": 0.3,               # allow this far outside the room outline
         "max_tracks": 6,
+        "coast_s": 0.4,                # stop extrapolating a track the radar lost for this long
+        "accel_std": 1.5,              # how abruptly a person may change velocity (m/s^2)
+        "pos_sigma_m": 0.08,           # radar position noise when close (m)
+        "pos_sigma_per_m": 0.03,       # extra noise per metre of range
+        "speed_sign": 0,               # 0 = ignore radar speed; 1 or -1 once the sign is checked
+        "speed_sigma": 0.25,           # radar speed noise (m/s)
+        "speed_match_weight": 0.3,     # how much speed agreement counts when matching
+        "still_speed": 0.15,           # below this (m/s) a person counts as standing still
+        "still_lost_seconds": 3.0,     # keep still people this long after the radar drops them
     },
     "osc": {"host": "127.0.0.1", "port": 9000},
     "web": {"enabled": True, "host": "127.0.0.1", "http_port": 8080, "ws_port": 8765},
@@ -52,6 +61,7 @@ def load_config(path=None, data=None):
     if data:
         _merge(config, copy.deepcopy(data))
     _validate_calibration_settings(config["calibration"])
+    _validate_tracking_settings(config["tracking"])
     if not config["radars"]:
         raise ValueError("at least one TCP-connected LD2450 radar must be configured")
     radars = []
@@ -130,6 +140,14 @@ def _validate_calibration_settings(settings):
             or not math.isfinite(percentile) or not 0 <= percentile < 50):
         raise ValueError("calibration.boundary_percentile must be between 0 and 50")
 
+def _validate_tracking_settings(settings):
+    if settings.get("speed_sign") not in (-1, 0, 1):
+        raise ValueError("tracking.speed_sign must be -1, 0 or 1")
+    for key in ("coast_s", "accel_std", "pos_sigma_m", "speed_sigma"):
+        value = settings.get(key)
+        if (isinstance(value, bool) or not isinstance(value, (int, float))
+                or not math.isfinite(value) or value <= 0):
+            raise ValueError(f"tracking.{key} must be a positive number")
 
 def in_rect(x, y, rect):
     return rect["x"] <= x <= rect["x"] + rect["w"] and rect["y"] <= y <= rect["y"] + rect["h"]

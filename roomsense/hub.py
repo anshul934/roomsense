@@ -19,22 +19,47 @@ class Hub:
         self.fusion = Fusion(config)
         self.radar_frames = {radar["id"]: 0 for radar, _ in radar_sources}
         self.rejected = 0
+        self.clock = float("-inf")     # time of the newest frame given to the tracker
+        self.recorder = None
         self.active_zone_radar = next(
             (radar for radar in config["radars"]
              if radar["id"] == config["active_zone"].get("radar_id")), None
         )
 
+    @staticmethod
+    def _read_stamped(source, now):
+        reader = getattr(source, "read_stamped", None)
+        if reader is not None:
+            return reader(now)
+        return [(now, frame) for frame in source.read(now)]    # sources without times
+
     def tick(self, now):
-        detections = []
+        per_radar = []
         for radar, source in self.radar_sources:
-            frames = source.read(now)
-            self.radar_frames[radar["id"]] += len(frames)
-            if frames:                           # use the newest reading only
-                kept = filter_detections(self.config, radar, frames[-1])
-                self.rejected += len(frames[-1]) - len(kept)
-                detections.extend(kept)
-        detections = merge_detections(detections, self.config["tracking"]["merge_m"])
-        tracks = self.tracker.update(detections, now)
+            stamped = self._read_stamped(source, now)
+            self.radar_frames[radar["id"]] += len(stamped)
+            if self.recorder and stamped:
+                self.recorder.write(radar["id"], stamped)
+            per_radar.append((radar, stamped))
+
+        # Feed the tracker every frame, oldest first. With several radars, the
+        # n-th frame of each is treated as simultaneous and merged.
+        rounds = max((len(stamped) for _, stamped in per_radar), default=0)
+        for index in range(rounds):
+            detections, stamps = [], []
+            for radar, stamped in per_radar:
+                if index < len(stamped):
+                    stamp, targets = stamped[index]
+                    kept = filter_detections(self.config, radar, targets)
+                    self.rejected += len(targets) - len(kept)
+                    detections.extend(kept)
+                    stamps.append(stamp)
+            detections = merge_detections(detections, self.config["tracking"]["merge_m"])
+            frame_time = max(min(sum(stamps) / len(stamps), now), self.clock)
+            self.clock = frame_time
+            self.tracker.update(detections, frame_time)
+
+        tracks = self.tracker.prune(now)
         active_tracks = filter_active_tracks(
             tracks, self.config["active_zone"], self.active_zone_radar
         )
@@ -43,6 +68,8 @@ class Hub:
     def close(self):
         for _, source in self.radar_sources:
             source.close()
+        if self.recorder:
+            self.recorder.close()
 
 
 def build_hub(config):
@@ -71,6 +98,8 @@ def main(argv=None):
     parser.add_argument("--no-osc", action="store_true", help="do not send OSC")
     parser.add_argument("--no-web", action="store_true",
                         help="do not start the dashboard and WebSocket feed")
+    parser.add_argument("--record", metavar="FILE",
+                        help="save the raw radar frames to FILE so a walk can be replayed")
     args = parser.parse_args(argv)
     if args.radar and not (args.calibrate or args.calibrate_projection):
         parser.error("--radar can only be used with --calibrate")
@@ -97,6 +126,10 @@ def main(argv=None):
             sys.exit(f"Calibration failed: {error}")
         return
     hub = build_hub(config)
+    if args.record:
+        from .recording import Recorder
+        hub.recorder = Recorder(args.record)
+        print(f"[record] saving radar frames to {args.record}")
 
     osc = None
     if not args.no_osc:

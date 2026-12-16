@@ -3,6 +3,8 @@
 import math
 from dataclasses import dataclass, field
 
+import numpy as np
+
 from .config import in_rect
 
 
@@ -11,6 +13,9 @@ class Detection:
     x: float
     y: float
     radar_id: str
+    speed: float = None     # radar's own speed reading (m/s), in the radar's sign
+    rx: float = 0.0         # radar position in the room, for the radial direction
+    ry: float = 0.0
 
 
 def to_room(radar, target):
@@ -52,7 +57,8 @@ def filter_detections(config, radar, targets):
         if any(in_rect(x, y, area) for area in config["ignore_areas"]):
             continue                       # a known false source, such as a fan
         kept.append(Detection(min(max(x, 0.0), room["width"]),
-                              min(max(y, 0.0), room["depth"]), radar["id"]))
+                              min(max(y, 0.0), room["depth"]), radar["id"],
+                              target.speed, radar["x"], radar["y"]))
     return kept
 
 
@@ -70,8 +76,11 @@ def merge_detections(detections, merge_m):
             if math.hypot(a.x - b.x, a.y - b.y) <= merge_m:
                 group.append(b)
                 used.add(j)
-        merged.append(Detection(sum(d.x for d in group) / len(group),
-                                sum(d.y for d in group) / len(group), a.radar_id))
+        if len(group) == 1:
+            merged.append(a)             # keeps its speed reading
+        else:                            # two radars: radial speeds don't combine
+            merged.append(Detection(sum(d.x for d in group) / len(group),
+                                    sum(d.y for d in group) / len(group), a.radar_id))
     return merged
 
 
@@ -114,6 +123,9 @@ class Track:
     confirmed: bool = False
     zone: str = ""
     trail: list = field(default_factory=list)
+    t: float = 0.0                                   # time x, y, vx, vy are valid for
+    P: object = field(default=None, compare=False)   # 4x4 uncertainty (numpy)
+    was_still: bool = False                          # was nearly stationary when last seen
 
     @property
     def speed(self):
@@ -121,12 +133,19 @@ class Track:
 
     def confidence(self, now):
         age = min(1.0, (self.last_seen - self.first_seen) / 1.0)
-        fresh = max(0.0, 1.0 - (now - self.last_seen) / 1.0)
-        return round(age * fresh, 3)
+        fresh = min(1.0, max(0.0, 1.0 - (now - self.last_seen) / 1.0))
+        std = 0.0
+        if self.P is not None:
+            std = math.sqrt(max(self.P[0][0] + self.P[1][1], 0.0) / 2.0)
+        certainty = 1.0 / (1.0 + (std / 0.25) ** 2)
+        return round(age * fresh * certainty, 3)
 
 
 class Tracker:
-    """Follows people from one radar reading to the next and gives each a slot."""
+    """Follows people from one radar frame to the next and gives each a slot.
+
+    Each person is a Kalman filter over position and velocity (x, y, vx, vy).
+    """
 
     def __init__(self, settings):
         self.settings = settings
@@ -134,41 +153,110 @@ class Tracker:
 
     def update(self, detections, now):
         s = self.settings
+        for track in self.tracks:
+            self._predict(track, now)
         if detections:
-            pairs = sorted(
-                ((math.hypot(t.x - d.x, t.y - d.y), ti, di)
-                 for ti, t in enumerate(self.tracks) for di, d in enumerate(detections)),
-                key=lambda p: p[0])
+            pairs = []
+            for ti, t in enumerate(self.tracks):
+                for di, d in enumerate(detections):
+                    distance = math.hypot(t.x - d.x, t.y - d.y)
+                    if distance <= s["gate_m"]:
+                        pairs.append((distance + self._speed_cost(t, d), ti, di))
+            pairs.sort(key=lambda p: p[0])           # best matches first
             used_tracks, used_dets = set(), set()
-            for distance, ti, di in pairs:          # nearest pairs first
-                if distance > s["gate_m"] or ti in used_tracks or di in used_dets:
+            for _cost, ti, di in pairs:
+                if ti in used_tracks or di in used_dets:
                     continue
                 used_tracks.add(ti)
                 used_dets.add(di)
-                self._move(self.tracks[ti], detections[di], now)
+                self._correct(self.tracks[ti], detections[di], now)
             for di, detection in enumerate(detections):
                 if di not in used_dets:
                     self._start(detection, now)
-        self.tracks = [t for t in self.tracks if now - t.last_seen <= s["lost_seconds"]]
+        return self.prune(now)
+
+    def prune(self, now):
+        """Drop lost tracks, confirm steady ones; returns the confirmed tracks."""
+        s = self.settings
+        self.tracks = [t for t in self.tracks if now - t.last_seen <= self._lost_limit(t)]
         for track in self.tracks:
             if (not track.confirmed and track.hits >= 3
                     and track.last_seen - track.first_seen >= s["confirm_seconds"]):
                 track.confirmed = True
         return [t for t in self.tracks if t.confirmed]
 
-    def _move(self, track, detection, now):
-        dt = now - track.last_seen
-        new_x = 0.5 * track.x + 0.5 * detection.x      # light smoothing
-        new_y = 0.5 * track.y + 0.5 * detection.y
-        if dt > 1e-3:
-            track.vx = 0.6 * track.vx + 0.4 * (new_x - track.x) / dt
-            track.vy = 0.6 * track.vy + 0.4 * (new_y - track.y) / dt
-        track.x, track.y, track.last_seen = new_x, new_y, now
+    def _lost_limit(self, track):
+        s = self.settings
+        if track.confirmed and track.was_still:
+            return max(s["lost_seconds"], s["still_lost_seconds"])
+        return s["lost_seconds"]
+
+    def _pos_sigma(self, d):
+        s = self.settings
+        return s["pos_sigma_m"] + s["pos_sigma_per_m"] * math.hypot(d.x - d.rx, d.y - d.ry)
+
+    def _speed_cost(self, track, d):
+        """Extra matching cost when the radar's speed disagrees with the track's."""
+        s = self.settings
+        if not s["speed_sign"] or d.speed is None:
+            return 0.0
+        dx, dy = track.x - d.rx, track.y - d.ry
+        r = math.hypot(dx, dy)
+        if r < 0.3:
+            return 0.0
+        expected = (dx * track.vx + dy * track.vy) / r      # speed away from the radar
+        return s["speed_match_weight"] * abs(expected - s["speed_sign"] * d.speed)
+
+    def _predict(self, track, now):
+        """Move the estimate forward to `now` using the person's velocity."""
+        dt = now - track.t
+        if dt <= 0:
+            return
+        s = self.settings
+        if now - track.last_seen > s["coast_s"]:
+            track.vx = track.vy = 0.0                       # stop extrapolating
+        F = np.array([[1, 0, dt, 0], [0, 1, 0, dt], [0, 0, 1, 0], [0, 0, 0, 1]], float)
+        block = np.array([[dt ** 4 / 4, dt ** 3 / 2], [dt ** 3 / 2, dt ** 2]]) * s["accel_std"] ** 2
+        Q = np.zeros((4, 4))
+        Q[np.ix_([0, 2], [0, 2])] = block
+        Q[np.ix_([1, 3], [1, 3])] = block
+        track.x += track.vx * dt
+        track.y += track.vy * dt
+        track.P = F @ track.P @ F.T + Q
+        track.t = now
+
+    def _correct(self, track, d, now):
+        """Blend a new reading into the estimate, weighted by how much each is trusted."""
+        s = self.settings
+        sigma = self._pos_sigma(d)
+        rows = [[1, 0, 0, 0], [0, 1, 0, 0]]
+        z = [d.x, d.y]
+        variances = [sigma ** 2, sigma ** 2]
+        if s["speed_sign"] and d.speed is not None:
+            dx, dy = track.x - d.rx, track.y - d.ry
+            r = math.hypot(dx, dy)
+            if r > 0.3:
+                rows.append([0, 0, dx / r, dy / r])         # velocity along the line to the radar
+                z.append(s["speed_sign"] * d.speed)
+                variances.append(s["speed_sigma"] ** 2)
+        H, z, R = np.array(rows, float), np.array(z, float), np.diag(variances)
+        state = np.array([track.x, track.y, track.vx, track.vy])
+        P = track.P
+        K = P @ H.T @ np.linalg.inv(H @ P @ H.T + R)
+        state = state + K @ (z - H @ state)
+        I_KH = np.eye(4) - K @ H
+        track.P = I_KH @ P @ I_KH.T + K @ R @ K.T
+        track.x, track.y, track.vx, track.vy = (float(v) for v in state)
+        track.last_seen = track.t = now
         track.hits += 1
-        track.trail = (track.trail + [(new_x, new_y)])[-40:]
+        track.was_still = track.speed < s["still_speed"]
+        track.trail = (track.trail + [(track.x, track.y)])[-40:]
 
     def _start(self, detection, now):
         taken = {t.slot for t in self.tracks}
         free = [slot for slot in range(self.settings["max_tracks"]) if slot not in taken]
         if free:
-            self.tracks.append(Track(free[0], detection.x, detection.y, now, now))
+            sigma = self._pos_sigma(detection)
+            track = Track(free[0], detection.x, detection.y, now, now, t=now)
+            track.P = np.diag([sigma ** 2, sigma ** 2, 1.0, 1.0])
+            self.tracks.append(track)
