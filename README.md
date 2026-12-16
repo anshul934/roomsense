@@ -90,6 +90,17 @@ inverse transform to filter published tracks against that rectangle. At least
 50 valid samples are required by default; the configured percentile trims
 isolated edge samples.
 
+For a floor projection whose outline is trapezoidal, RoomSense can also fit a
+four-corner projector mapping:
+
+```powershell
+python -m roomsense --calibrate-projection
+```
+
+This enables optional normalized `px`/`py` track coordinates in WebSocket
+state messages. Consumers should use them instead of `nx`/`ny` when rendering
+onto that projection. They are omitted when `projection.enabled` is false.
+
 ## State and outputs
 
 The WebSocket `hello` message contains the room, zones, and configured radar
@@ -100,7 +111,7 @@ positions. `state` messages contain:
 | `occupied` | At least one confirmed radar track is present |
 | `count` | Number of confirmed people |
 | `movement` | Normalized movement derived from tracked radar speeds |
-| `tracks[]` | `slot`, room-coordinate `x`/`y`, normalized coordinates, speed, confidence, zone, and trail |
+| `tracks[]` | `slot`, room-coordinate `x`/`y`, normalized room `nx`/`ny`, optional projected `px`/`py`, speed, confidence, zone, and trail |
 | `zones` | Number of tracked people in each configured zone |
 | `events[]` | Room occupied/empty and zone enter/leave events |
 
